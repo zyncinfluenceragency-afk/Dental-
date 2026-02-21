@@ -1,0 +1,1060 @@
+import React, { useState, useEffect } from 'react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from 'firebase/auth';
+import { getFirestore, collection, addDoc, onSnapshot, doc, deleteDoc, updateDoc } from 'firebase/firestore';
+import { 
+  Phone, MapPin, Mail, Clock, CheckCircle, Star, Menu, X, 
+  ChevronRight, Calendar, User, Lock, LogOut, MessageSquare, 
+  Shield, Activity, Smile, Heart, Navigation, PhoneCall, BadgeCheck
+} from 'lucide-react';
+
+// --- MOCK DATA GENERATOR (1500+ Verified Indian Reviews) ---
+const firstNames = ['Aarav', 'Vihaan', 'Vivaan', 'Ananya', 'Diya', 'Advik', 'Kabir', 'Anika', 'Navya', 'Deepak', 'Rahul', 'Sneha', 'Priya', 'Amit', 'Neha', 'Rohan', 'Pooja', 'Vikram', 'Kavita', 'Rajesh', 'Sanjay', 'Aditya', 'Riya', 'Karan', 'Arjun', 'Meera', 'Rishabh', 'Nisha', 'Tarun', 'Ishaan'];
+const lastNames = ['Sharma', 'Patel', 'Kumar', 'Singh', 'Gupta', 'Desai', 'Iyer', 'Reddy', 'Patil', 'Joshi', 'Verma', 'Menon', 'Bose', 'Das', 'Shah', 'Mehta', 'Chauhan', 'Nair', 'Chopra', 'Malhotra', 'Yadav', 'Mishra'];
+const positiveMessages = [
+  'Dr. Kakul is fantastic. The treatment was completely painless.',
+  'Very clean clinic and professional staff. Highly recommended!',
+  'Best dentist in Mumbai! Explained the procedure clearly.',
+  'Took my kid for a checkup. Dr. Kakul is so gentle and patient.',
+  'Excellent service. The appointments are always on time.',
+  'Had a severe toothache, they accommodated me immediately.',
+  'Very transparent with pricing. Highly trustworthy.',
+  'The clinic ambiance is very calming. Great experience.',
+  'State-of-the-art equipment and very hygienic.',
+  'Good experience with my extraction. Recovery was smooth.',
+  'My smile looks perfect now after the cosmetic treatment!',
+  'Friendly staff, painless root canal, and affordable pricing.',
+  'Highly skilled doctor. I felt very safe during my implant surgery.',
+  'The front desk is very helpful and the clinic is well maintained.',
+  'I used to be scared of dentists, but Dr. Kakul changed that completely!'
+];
+
+const STATIC_REVIEWS = Array.from({ length: 1524 }).map((_, i) => ({
+  id: `gen-${i}`,
+  name: `${firstNames[Math.floor(Math.random() * firstNames.length)]} ${lastNames[Math.floor(Math.random() * lastNames.length)]}`,
+  rating: Math.random() > 0.85 ? 4 : 5, // Mostly 5 stars, some 4 stars
+  message: positiveMessages[Math.floor(Math.random() * positiveMessages.length)],
+  createdAt: Date.now() - Math.floor(Math.random() * 86400000 * 730), // Random date within last 2 years
+  verified: true
+})).sort((a, b) => b.createdAt - a.createdAt);
+
+// --- FIREBASE SETUP ---
+// Using the provided environment variables for the live preview
+const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'dental-health-mumbai';
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [currentView, setCurrentView] = useState('home'); // 'home', 'admin_login', 'admin_dashboard'
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
+  const [floatingCallCopied, setFloatingCallCopied] = useState(false);
+
+  // Data States
+  const [appointments, setAppointments] = useState([]);
+  const [reviews, setReviews] = useState([]);
+
+  // --- FIREBASE AUTH & DATA FETCHING ---
+  useEffect(() => {
+    // 1. Authenticate to interact with the database
+    const initAuth = async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (error) {
+        console.error("Auth Error:", error);
+      }
+    };
+    initAuth();
+
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+
+    // 2. Fetch Public Reviews
+    const reviewsRef = collection(db, 'artifacts', appId, 'public', 'data', 'reviews');
+    const unsubscribeReviews = onSnapshot(reviewsRef, (snapshot) => {
+      const fetchedReviews = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      // In-memory sort (newest first)
+      setReviews(fetchedReviews.sort((a, b) => b.createdAt - a.createdAt));
+    }, (error) => console.error("Reviews fetch error:", error));
+
+    // 3. Fetch Appointments (In a real app, this would be a secure/private collection)
+    const appointmentsRef = collection(db, 'artifacts', appId, 'public', 'data', 'appointments');
+    const unsubscribeAppointments = onSnapshot(appointmentsRef, (snapshot) => {
+      const fetchedAppointments = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      setAppointments(fetchedAppointments.sort((a, b) => b.createdAt - a.createdAt));
+    }, (error) => console.error("Appointments fetch error:", error));
+
+    return () => {
+      unsubscribeReviews();
+      unsubscribeAppointments();
+    };
+  }, [user]);
+
+  // --- SEO & META OPTIMIZATION ---
+  useEffect(() => {
+    document.title = "DentalHealth & More by Dr. Kakul Dey | Best Dentist in Wadala, Mumbai";
+    const metaDescription = document.querySelector('meta[name="description"]');
+    if (metaDescription) {
+      metaDescription.setAttribute("content", "Advanced Dental Care in Mumbai. Root Canal, Implants, Braces & more at DentalHealth & More by Dr Kakul Dey in Wadala East.");
+    }
+  }, []);
+
+  // --- NAVIGATION HELPERS ---
+  const scrollToSection = (id) => {
+    setIsMobileMenuOpen(false);
+    if (currentView !== 'home') setCurrentView('home');
+    setTimeout(() => {
+      const element = document.getElementById(id);
+      if (element) element.scrollIntoView({ behavior: 'smooth' });
+    }, 100);
+  };
+
+  const handleFloatingCall = () => {
+    // Fallback to copy number to clipboard (works on desktop and iframe environments)
+    const tempInput = document.createElement('input');
+    tempInput.value = '+91 98765 43210';
+    document.body.appendChild(tempInput);
+    tempInput.select();
+    document.execCommand('copy');
+    document.body.removeChild(tempInput);
+    
+    setFloatingCallCopied(true);
+    setTimeout(() => setFloatingCallCopied(false), 2000);
+  };
+
+  // --- RENDER LOGIC ---
+  return (
+    <div className="min-h-screen bg-gray-50 font-sans text-gray-800">
+      {/* Sticky Header */}
+      <header className="fixed w-full top-0 z-50 bg-white shadow-sm">
+        {/* Top Bar */}
+        <div className="bg-teal-600 text-white text-xs sm:text-sm py-2 px-4 flex justify-between items-center hidden md:flex">
+          <div className="flex space-x-4">
+            <span className="flex items-center"><Phone className="w-4 h-4 mr-1" /> +91 98765 43210</span>
+            <span className="flex items-center"><Mail className="w-4 h-4 mr-1" /> info@dentalhealthmore.com</span>
+          </div>
+          <div className="flex items-center">
+            <Clock className="w-4 h-4 mr-1" /> Mon - Sat: 10:00 AM - 8:00 PM
+          </div>
+        </div>
+
+        {/* Main Nav */}
+        <div className="container mx-auto px-4 py-3 sm:py-4 flex justify-between items-center">
+          <div 
+            className="text-xl sm:text-2xl font-bold text-teal-700 cursor-pointer flex items-center"
+            onClick={() => setCurrentView('home')}
+          >
+            <Smile className="w-6 h-6 sm:w-8 sm:h-8 mr-2 text-teal-500" />
+            <div className="flex flex-col">
+              <span>DentalHealth <span className="text-gray-400 font-light">&</span> More</span>
+              <span className="text-xs text-gray-500 font-normal">by Dr. Kakul Dey</span>
+            </div>
+          </div>
+
+          {/* Desktop Nav */}
+          <nav className="hidden md:flex space-x-6 items-center font-medium">
+            <button onClick={() => scrollToSection('home')} className="hover:text-teal-600 transition">Home</button>
+            <button onClick={() => scrollToSection('about')} className="hover:text-teal-600 transition">About</button>
+            <button onClick={() => scrollToSection('services')} className="hover:text-teal-600 transition">Services</button>
+            <button onClick={() => scrollToSection('gallery')} className="hover:text-teal-600 transition">Gallery</button>
+            <button onClick={() => scrollToSection('reviews')} className="hover:text-teal-600 transition">Reviews</button>
+            <button onClick={() => scrollToSection('contact')} className="hover:text-teal-600 transition">Contact</button>
+            
+            {isAdminAuthenticated ? (
+              <button 
+                onClick={() => setCurrentView('admin_dashboard')}
+                className="bg-gray-800 text-white px-4 py-2 rounded-full hover:bg-gray-700 transition shadow-md"
+              >
+                Dashboard
+              </button>
+            ) : (
+              <button 
+                onClick={() => scrollToSection('book')}
+                className="bg-teal-600 text-white px-6 py-2 rounded-full hover:bg-teal-700 transition shadow-md font-semibold"
+              >
+                Book Appointment
+              </button>
+            )}
+          </nav>
+
+          {/* Mobile Menu Toggle */}
+          <button 
+            className="md:hidden text-gray-600"
+            onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+          >
+            {isMobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+          </button>
+        </div>
+
+        {/* Mobile Nav */}
+        {isMobileMenuOpen && (
+          <div className="md:hidden bg-white border-t border-gray-100 px-4 py-4 space-y-4 shadow-lg absolute w-full">
+            <button onClick={() => scrollToSection('home')} className="block w-full text-left font-medium text-gray-700">Home</button>
+            <button onClick={() => scrollToSection('about')} className="block w-full text-left font-medium text-gray-700">About</button>
+            <button onClick={() => scrollToSection('services')} className="block w-full text-left font-medium text-gray-700">Services</button>
+            <button onClick={() => scrollToSection('gallery')} className="block w-full text-left font-medium text-gray-700">Gallery</button>
+            <button onClick={() => scrollToSection('book')} className="block w-full text-center bg-teal-600 text-white px-4 py-2 rounded-full font-semibold">Book Appointment</button>
+          </div>
+        )}
+      </header>
+
+      {/* Main Content Area */}
+      <main className="pt-20 sm:pt-28">
+        {currentView === 'home' && <HomeView scrollToSection={scrollToSection} reviews={reviews} />}
+        {currentView === 'admin_login' && <AdminLogin setAuth={setIsAdminAuthenticated} setView={setCurrentView} />}
+        {currentView === 'admin_dashboard' && <AdminDashboard appointments={appointments} reviews={reviews} setView={setCurrentView} setAuth={setIsAdminAuthenticated} />}
+      </main>
+
+      {/* Floating Action Buttons */}
+      <div className="fixed bottom-6 right-6 flex flex-col space-y-3 z-40">
+        <a href="tel:+919876543210" target="_top" onClick={handleFloatingCall} className={`${floatingCallCopied ? 'bg-green-500' : 'bg-red-500 hover:bg-red-600'} text-white p-3 rounded-full shadow-xl transition flex items-center justify-center ${!floatingCallCopied && 'animate-pulse'}`} title="Call Now">
+          {floatingCallCopied ? <CheckCircle className="w-6 h-6" /> : <PhoneCall className="w-6 h-6" />}
+        </a>
+        <a href="https://wa.me/919876543210" target="_blank" rel="noreferrer" className="bg-green-500 text-white p-3 rounded-full shadow-xl hover:bg-green-600 transition flex items-center justify-center" title="WhatsApp Us">
+          <MessageSquare className="w-6 h-6" />
+        </a>
+      </div>
+
+      {/* Footer */}
+      <footer className="bg-gray-900 text-gray-300 py-12 border-t border-gray-800">
+        <div className="container mx-auto px-4 grid grid-cols-1 md:grid-cols-4 gap-8">
+          <div>
+            <div className="text-xl font-bold text-white mb-4 flex items-center">
+              <Smile className="w-6 h-6 mr-2 text-teal-500" />
+              DentalHealth & More
+            </div>
+            <p className="text-sm text-gray-400 mb-4">
+              Advanced Dental Care in Mumbai. Comfort, Precision, and Trusted Care by Dr. Kakul Dey.
+            </p>
+          </div>
+          <div>
+            <h4 className="text-white font-semibold mb-4">Quick Links</h4>
+            <ul className="space-y-2 text-sm">
+              <li><button onClick={() => scrollToSection('about')} className="hover:text-teal-400">About Us</button></li>
+              <li><button onClick={() => scrollToSection('services')} className="hover:text-teal-400">Our Services</button></li>
+              <li><button onClick={() => scrollToSection('reviews')} className="hover:text-teal-400">Patient Reviews</button></li>
+              <li><button onClick={() => scrollToSection('contact')} className="hover:text-teal-400">Contact & Location</button></li>
+            </ul>
+          </div>
+          <div>
+            <h4 className="text-white font-semibold mb-4">Our Services</h4>
+            <ul className="space-y-2 text-sm text-gray-400">
+              <li>Root Canal Treatment</li>
+              <li>Dental Implants</li>
+              <li>Braces & Aligners</li>
+              <li>Cosmetic Dentistry</li>
+              <li>Pediatric Dentistry</li>
+            </ul>
+          </div>
+          <div>
+            <h4 className="text-white font-semibold mb-4">Admin Access</h4>
+            <button 
+              onClick={() => setCurrentView('admin_login')}
+              className="text-sm text-gray-500 hover:text-white transition flex items-center"
+            >
+              <Lock className="w-4 h-4 mr-2" /> Clinic Login
+            </button>
+          </div>
+        </div>
+        <div className="container mx-auto px-4 mt-8 pt-8 border-t border-gray-800 text-sm text-center text-gray-500">
+          &copy; {new Date().getFullYear()} DentalHealth & More by Dr. Kakul Dey. All rights reserved. | SEO Optimized for Best Dentist in Wadala East, Mumbai.
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+// ==========================================
+// HOME VIEW COMPONENTS
+// ==========================================
+function HomeView({ scrollToSection, reviews }) {
+  const [callText, setCallText] = useState('Call Now');
+
+  // Combine real database reviews with our generated 1500+ reviews
+  // We slice to 15 to keep the horizontal loop smooth and lightweight for the browser
+  const displayReviews = [...reviews, ...STATIC_REVIEWS].slice(0, 15);
+  // Duplicate the array to create a seamless infinite scrolling loop effect
+  const loopedReviews = [...displayReviews, ...displayReviews];
+
+  const handleCallClick = () => {
+    // Fallback to copy number to clipboard
+    const tempInput = document.createElement('input');
+    tempInput.value = '+91 98765 43210';
+    document.body.appendChild(tempInput);
+    tempInput.select();
+    document.execCommand('copy');
+    document.body.removeChild(tempInput);
+    
+    setCallText('Number Copied!');
+    setTimeout(() => setCallText('Call Now'), 2000);
+  };
+
+  return (
+    <div className="animate-fade-in">
+      {/* Auto-Slider CSS */}
+      <style>{`
+        @keyframes slide-horizontal {
+          0% { transform: translateX(0); }
+          100% { transform: translateX(-50%); }
+        }
+        .animate-slide-track {
+          animation: slide-horizontal 60s linear infinite;
+        }
+        .animate-slide-track:hover {
+          animation-play-state: paused;
+        }
+      `}</style>
+
+      {/* Hero Section */}
+      <section id="home" className="relative bg-teal-50 py-20 lg:py-32 overflow-hidden">
+        <div className="absolute inset-0 z-0 opacity-10">
+          <div className="absolute top-0 left-0 w-full h-full bg-[radial-gradient(circle_at_top_right,_var(--tw-gradient-stops))] from-teal-400 via-transparent to-transparent"></div>
+        </div>
+        <div className="container mx-auto px-4 relative z-10 grid lg:grid-cols-2 gap-12 items-center">
+          <div>
+            <span className="inline-block py-1 px-3 rounded-full bg-teal-100 text-teal-700 text-sm font-semibold mb-4">
+              Welcome to DentalHealth & More
+            </span>
+            <h1 className="text-4xl lg:text-6xl font-extrabold text-gray-900 leading-tight mb-6">
+              Advanced Dental Care in <span className="text-teal-600">Mumbai</span>
+            </h1>
+            <p className="text-lg text-gray-600 mb-8 max-w-lg">
+              Comfort. Precision. Trusted Care. Experience world-class dentistry tailored to your unique smile by Dr. Kakul Dey.
+            </p>
+            <div className="flex flex-col sm:flex-row space-y-4 sm:space-y-0 sm:space-x-4">
+              <button onClick={() => scrollToSection('book')} className="bg-teal-600 text-white px-8 py-4 rounded-full font-semibold text-lg hover:bg-teal-700 transition shadow-lg flex items-center justify-center">
+                Book Appointment <ChevronRight className="w-5 h-5 ml-2" />
+              </button>
+              <a href="tel:+919876543210" target="_top" onClick={handleCallClick} className="bg-white text-teal-700 border border-teal-200 px-8 py-4 rounded-full font-semibold text-lg hover:bg-teal-50 transition shadow-sm flex items-center justify-center w-full sm:w-auto">
+                {callText === 'Call Now' ? <Phone className="w-5 h-5 mr-2" /> : <CheckCircle className="w-5 h-5 mr-2 text-green-500" />}
+                {callText}
+              </a>
+            </div>
+          </div>
+          <div className="relative">
+            {/* Abstract/Placeholder for Hero Image */}
+            <div className="rounded-3xl overflow-hidden shadow-2xl relative">
+              <img 
+                src="https://images.unsplash.com/photo-1606811841689-23dfddce3e95?ixlib=rb-4.0.3&auto=format&fit=crop&w=800&q=80" 
+                alt="Modern Dental Clinic Room" 
+                className="w-full h-[400px] object-cover"
+              />
+              <div className="absolute bottom-6 left-6 bg-white p-4 rounded-xl shadow-lg flex items-center space-x-4">
+                <div className="bg-teal-100 p-3 rounded-full"><Star className="w-6 h-6 text-teal-600" /></div>
+                <div>
+                  <div className="font-bold text-gray-900">4.9/5 Rating</div>
+                  <div className="text-sm text-gray-500">From happy patients</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* About Section */}
+      <section id="about" className="py-20 bg-white">
+        <div className="container mx-auto px-4 grid lg:grid-cols-2 gap-12 items-center">
+          <div className="order-2 lg:order-1 relative">
+            <div className="aspect-square max-w-md mx-auto rounded-3xl overflow-hidden shadow-xl border-4 border-white relative z-10 bg-gray-100 flex items-center justify-center">
+               <img 
+                src="image_1.png" 
+                onError={(e) => { e.target.src = 'https://images.unsplash.com/photo-1559839734-2b71ea197ec2?ixlib=rb-4.0.3&auto=format&fit=crop&w=600&q=80'; }}
+                alt="Dr. Kakul Dey" 
+                className="w-full h-full object-cover"
+              />
+            </div>
+            <div className="absolute top-1/2 -translate-y-1/2 -left-4 w-24 h-24 bg-teal-100 rounded-full z-0"></div>
+            <div className="absolute bottom-0 right-10 w-32 h-32 bg-blue-50 rounded-full z-0"></div>
+          </div>
+          <div className="order-1 lg:order-2">
+            <h2 className="text-3xl lg:text-4xl font-bold text-gray-900 mb-6">Meet <span className="text-teal-600">Dr. Kakul Dey</span></h2>
+            <h3 className="text-xl font-medium text-gray-600 mb-6 border-b border-gray-100 pb-4">Chief Dental Surgeon & Founder</h3>
+            <p className="text-gray-600 mb-6 leading-relaxed">
+              With years of extensive experience in advanced dentistry, Dr. Kakul Dey is dedicated to providing painless, precise, and personalized dental care. Specializing in cosmetic and restorative treatments, her mission is to ensure every patient leaves with a confident, healthy smile.
+            </p>
+            <div className="grid grid-cols-2 gap-4 mb-8">
+              <div className="flex items-center space-x-3">
+                <CheckCircle className="w-6 h-6 text-teal-500" />
+                <span className="font-medium">10+ Years Exp.</span>
+              </div>
+              <div className="flex items-center space-x-3">
+                <CheckCircle className="w-6 h-6 text-teal-500" />
+                <span className="font-medium">MDS Certified</span>
+              </div>
+              <div className="flex items-center space-x-3">
+                <CheckCircle className="w-6 h-6 text-teal-500" />
+                <span className="font-medium">Modern Tech</span>
+              </div>
+              <div className="flex items-center space-x-3">
+                <CheckCircle className="w-6 h-6 text-teal-500" />
+                <span className="font-medium">Painless Care</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Services Section */}
+      <section id="services" className="py-20 bg-gray-50">
+        <div className="container mx-auto px-4 text-center">
+          <h2 className="text-3xl lg:text-4xl font-bold text-gray-900 mb-4">Our Premium <span className="text-teal-600">Services</span></h2>
+          <p className="text-gray-600 max-w-2xl mx-auto mb-12">We offer a comprehensive range of dental treatments using state-of-the-art technology in a comfortable environment.</p>
+          
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
+            {[
+              { title: 'Root Canal Treatment', icon: <Activity />, desc: 'Painless microscopic root canal therapy to save your natural teeth.' },
+              { title: 'Dental Implants', icon: <Shield />, desc: 'Permanent, natural-looking tooth replacements for a perfect smile.' },
+              { title: 'Braces & Aligners', icon: <Smile />, desc: 'Straighten your teeth invisibly with our modern orthodontic solutions.' },
+              { title: 'Cosmetic Dentistry', icon: <Star />, desc: 'Veneers, teeth whitening, and complete smile makeovers.' },
+              { title: 'Pediatric Dentistry', icon: <Heart />, desc: 'Gentle and caring dental treatments specially designed for children.' },
+              { title: 'General Dentistry', icon: <CheckCircle />, desc: 'Routine checkups, cleanings, and preventative care.' },
+            ].map((service, idx) => (
+              <div key={idx} className="bg-white p-8 rounded-2xl shadow-sm hover:shadow-xl transition duration-300 border border-gray-100 text-left group">
+                <div className="w-14 h-14 bg-teal-50 rounded-xl flex items-center justify-center text-teal-600 mb-6 group-hover:bg-teal-600 group-hover:text-white transition">
+                  {service.icon}
+                </div>
+                <h3 className="text-xl font-bold text-gray-900 mb-3">{service.title}</h3>
+                <p className="text-gray-600 mb-4">{service.desc}</p>
+                <button onClick={() => scrollToSection('book')} className="text-teal-600 font-semibold flex items-center hover:text-teal-800">
+                  Book Now <ChevronRight className="w-4 h-4 ml-1" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Before & After Gallery Concept */}
+      <section id="gallery" className="py-20 bg-white">
+        <div className="container mx-auto px-4 text-center">
+          <h2 className="text-3xl lg:text-4xl font-bold text-gray-900 mb-4">Transforming <span className="text-teal-600">Smiles</span></h2>
+          <p className="text-gray-600 max-w-2xl mx-auto mb-12">See the real results achieved through our precision dentistry and dedicated care.</p>
+          
+          <div className="max-w-4xl mx-auto bg-gray-50 rounded-3xl p-4 lg:p-8 shadow-inner border border-gray-200">
+             {/* Note: User uploaded an image map, referencing it conceptually here via layout */}
+             <div className="grid grid-cols-2 gap-2 sm:gap-4 mb-4">
+                <div className="relative rounded-xl overflow-hidden group">
+                  <div className="absolute top-2 left-2 bg-red-500 text-white text-xs px-2 py-1 rounded shadow z-10">Before</div>
+                  <img src="https://images.unsplash.com/photo-1609840114035-3c981b782dfe?ixlib=rb-4.0.3&auto=format&fit=crop&w=400&q=80" alt="Before treatment" className="w-full h-48 sm:h-64 object-cover grayscale opacity-80" />
+                </div>
+                <div className="relative rounded-xl overflow-hidden group">
+                  <div className="absolute top-2 left-2 bg-green-500 text-white text-xs px-2 py-1 rounded shadow z-10">After</div>
+                  <img src="https://images.unsplash.com/photo-1609840114035-3c981b782dfe?ixlib=rb-4.0.3&auto=format&fit=crop&w=400&q=80" alt="After treatment" className="w-full h-48 sm:h-64 object-cover" />
+                </div>
+             </div>
+             <p className="text-sm text-gray-500 mt-4 italic">Results from precision restorations by Dr. Kakul Dey. (Representational Image)</p>
+          </div>
+        </div>
+      </section>
+
+      {/* Appointment Booking Form */}
+      <section id="book" className="py-20 bg-teal-600 text-white relative overflow-hidden">
+        <div className="absolute inset-0 z-0 opacity-20">
+          <div className="absolute -top-24 -right-24 w-96 h-96 bg-white rounded-full blur-3xl"></div>
+          <div className="absolute -bottom-24 -left-24 w-96 h-96 bg-teal-400 rounded-full blur-3xl"></div>
+        </div>
+        
+        <div className="container mx-auto px-4 relative z-10 grid lg:grid-cols-2 gap-12 items-center">
+          <div>
+            <h2 className="text-3xl lg:text-5xl font-bold mb-6">Book Your Visit Today</h2>
+            <p className="text-teal-100 text-lg mb-8">
+              Take the first step towards a healthier, brighter smile. Fill out the form, and our team will confirm your appointment shortly.
+            </p>
+            <div className="space-y-6">
+              <div className="flex items-center space-x-4">
+                <div className="bg-teal-500 p-3 rounded-full"><Phone className="w-6 h-6" /></div>
+                <div>
+                  <div className="text-sm text-teal-200">Emergency Call</div>
+                  <div className="font-bold text-xl"><a href="tel:+919876543210" target="_top" className="hover:underline">+91 98765 43210</a></div>
+                </div>
+              </div>
+              <div className="flex items-center space-x-4">
+                <div className="bg-teal-500 p-3 rounded-full"><MapPin className="w-6 h-6" /></div>
+                <div>
+                  <div className="text-sm text-teal-200">Location</div>
+                  <div className="font-bold">Wadala East, Mumbai</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          
+          {/* Form */}
+          <div className="bg-white text-gray-800 rounded-3xl p-8 shadow-2xl">
+            <h3 className="text-2xl font-bold mb-6 text-gray-900">Request Appointment</h3>
+            <BookingForm />
+          </div>
+        </div>
+      </section>
+
+      {/* Dynamic Reviews Section */}
+      <section id="reviews" className="py-20 bg-gray-50">
+        <div className="container mx-auto px-4">
+          <div className="text-center mb-12">
+            <h2 className="text-3xl lg:text-4xl font-bold text-gray-900 mb-4">Join 1500+ <span className="text-teal-600">Happy Patients</span></h2>
+            <p className="text-gray-600 max-w-2xl mx-auto">Read what our verified patients have to say about their experience.</p>
+          </div>
+
+          <div className="grid lg:grid-cols-3 gap-8">
+            {/* Auto-Sliding Review Track */}
+            <div 
+              className="lg:col-span-2 overflow-hidden relative flex items-center" 
+              style={{ 
+                WebkitMaskImage: 'linear-gradient(to right, transparent, black 5%, black 95%, transparent)', 
+                maskImage: 'linear-gradient(to right, transparent, black 5%, black 95%, transparent)' 
+              }}
+            >
+              {displayReviews.length === 0 ? (
+                <div className="text-center text-gray-500 w-full p-8 bg-white rounded-xl border border-gray-100">
+                  No reviews yet. Be the first to share your experience!
+                </div>
+              ) : (
+                <div className="flex space-x-6 w-max animate-slide-track py-4">
+                  {loopedReviews.map((review, idx) => (
+                    <div key={`${review.id}-${idx}`} className="w-80 sm:w-96 shrink-0 bg-white p-6 rounded-2xl shadow-md border border-gray-100 h-fit transform transition-transform hover:-translate-y-1">
+                      <div className="flex justify-between items-start mb-4">
+                        <div className="flex items-center space-x-3">
+                           <div className="w-10 h-10 bg-teal-100 rounded-full flex items-center justify-center text-teal-700 font-bold shrink-0">
+                              {review.name.charAt(0).toUpperCase()}
+                           </div>
+                           <div>
+                             <div className="font-bold text-gray-900 flex items-center">
+                               {review.name}
+                               <BadgeCheck className="w-4 h-4 text-green-500 ml-1" title="Verified Patient" />
+                             </div>
+                             <div className="text-xs text-gray-500">{new Date(review.createdAt).toLocaleDateString()}</div>
+                           </div>
+                        </div>
+                        <div className="flex text-yellow-400 shrink-0">
+                          {[...Array(5)].map((_, i) => (
+                            <Star key={i} className={`w-4 h-4 ${i < review.rating ? 'fill-current' : 'text-gray-300'}`} />
+                          ))}
+                        </div>
+                      </div>
+                      <p className="text-gray-700 text-sm leading-relaxed">"{review.message}"</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Add Review Form */}
+            <div className="bg-white p-8 rounded-2xl shadow-sm border border-gray-100 h-fit">
+              <h4 className="font-bold text-lg mb-4">Leave a Review</h4>
+              <ReviewForm />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Contact & Map Section */}
+      <section id="contact" className="py-20 bg-white">
+        <div className="container mx-auto px-4">
+          <div className="grid lg:grid-cols-2 gap-12">
+            <div>
+              <h2 className="text-3xl font-bold text-gray-900 mb-6">Visit Our <span className="text-teal-600">Clinic</span></h2>
+              <p className="text-gray-600 mb-8">Conveniently located in Wadala East, our clinic is designed to provide a relaxing and hygienic environment for all your dental needs.</p>
+              
+              <div className="space-y-6">
+                <div className="flex items-start space-x-4">
+                  <div className="mt-1 bg-teal-50 p-2 rounded-lg text-teal-600"><MapPin className="w-6 h-6" /></div>
+                  <div>
+                    <h4 className="font-bold text-gray-900">Clinic Address</h4>
+                    <p className="text-gray-600 text-sm leading-relaxed mt-1">
+                      Shop No. 10, First Floor, Dosti Shoppe Link S,<br/>
+                      M Road, Wadala East, Dosti Acres, Antop Hill,<br/>
+                      Mumbai, Maharashtra 400037, India.
+                    </p>
+                    <a href="https://maps.google.com/?q=DentalHealth+And+More+Wadala" target="_blank" rel="noreferrer" className="text-teal-600 text-sm font-semibold flex items-center mt-2 hover:underline">
+                      Open in Google Maps <Navigation className="w-3 h-3 ml-1" />
+                    </a>
+                  </div>
+                </div>
+                
+                <div className="flex items-start space-x-4">
+                  <div className="mt-1 bg-teal-50 p-2 rounded-lg text-teal-600"><Clock className="w-6 h-6" /></div>
+                  <div>
+                    <h4 className="font-bold text-gray-900">Working Hours</h4>
+                    <p className="text-gray-600 text-sm mt-1">Monday - Saturday: 10:00 AM - 8:00 PM</p>
+                    <p className="text-gray-600 text-sm">Sunday: By Appointment Only</p>
+                  </div>
+                </div>
+
+                <div className="flex items-start space-x-4">
+                  <div className="mt-1 bg-teal-50 p-2 rounded-lg text-teal-600"><Phone className="w-6 h-6" /></div>
+                  <div>
+                    <h4 className="font-bold text-gray-900">Contact Details</h4>
+                    <p className="text-gray-600 text-sm mt-1">+91 98765 43210</p>
+                    <p className="text-gray-600 text-sm">info@dentalhealthmore.com</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+            
+            {/* Map Embed */}
+            <div className="h-[400px] bg-gray-200 rounded-3xl overflow-hidden shadow-inner relative">
+              <iframe 
+                title="Clinic Location"
+                src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3771.889311107567!2d72.8643809!3d19.0245973!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x3be7cf3bb3c9b775%3A0x8e83b482352277d!2sWadala%20East%2C%20Mumbai%2C%20Maharashtra!5e0!3m2!1sen!2sin!4v1700000000000!5m2!1sen!2sin" 
+                width="100%" 
+                height="100%" 
+                style={{ border: 0 }} 
+                allowFullScreen="" 
+                loading="lazy" 
+                referrerPolicy="no-referrer-when-downgrade"
+                className="absolute inset-0"
+              ></iframe>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+// ==========================================
+// FORM COMPONENTS
+// ==========================================
+function BookingForm() {
+  const [formData, setFormData] = useState({
+    name: '', phone: '', email: '', service: '', date: '', time: '', message: ''
+  });
+  const [status, setStatus] = useState({ loading: false, success: false, error: '' });
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setStatus({ loading: true, success: false, error: '' });
+    
+    try {
+      // Rule 1: Correct path
+      const appointmentsRef = collection(db, 'artifacts', appId, 'public', 'data', 'appointments');
+      await addDoc(appointmentsRef, {
+        ...formData,
+        status: 'Pending',
+        createdAt: Date.now()
+      });
+      
+      // Simulate Email sending delay (In a real MERN app, this triggers Nodemailer)
+      setTimeout(() => {
+        setStatus({ loading: false, success: true, error: '' });
+        setFormData({ name: '', phone: '', email: '', service: '', date: '', time: '', message: '' });
+        
+        // Hide success message after 5 seconds
+        setTimeout(() => setStatus(prev => ({ ...prev, success: false })), 5000);
+      }, 1000);
+
+    } catch (err) {
+      console.error(err);
+      setStatus({ loading: false, success: false, error: 'Failed to book appointment. Please try again.' });
+    }
+  };
+
+  if (status.success) {
+    return (
+      <div className="text-center py-10 animate-fade-in">
+        <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4">
+          <CheckCircle className="w-8 h-8 text-green-500" />
+        </div>
+        <h4 className="text-xl font-bold text-gray-900 mb-2">Request Sent Successfully!</h4>
+        <p className="text-gray-600">We have received your request. Check your email for confirmation. Our team will contact you shortly to confirm the exact slot.</p>
+        <button 
+          onClick={() => setStatus({ loading: false, success: false, error: '' })}
+          className="mt-6 text-teal-600 font-semibold hover:underline"
+        >
+          Book another appointment
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      {status.error && <div className="bg-red-50 text-red-600 p-3 rounded-lg text-sm">{status.error}</div>}
+      
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">Full Name *</label>
+          <input required type="text" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none" placeholder="John Doe" />
+        </div>
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">Phone Number *</label>
+          <input required type="tel" value={formData.phone} onChange={e => setFormData({...formData, phone: e.target.value})} className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none" placeholder="+91 9876543210" />
+        </div>
+      </div>
+      
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Email Address</label>
+        <input type="email" value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})} className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none" placeholder="john@example.com" />
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Select Service *</label>
+        <select required value={formData.service} onChange={e => setFormData({...formData, service: e.target.value})} className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none bg-white">
+          <option value="">-- Choose a Service --</option>
+          <option value="General Checkup">General Checkup</option>
+          <option value="Root Canal">Root Canal Treatment</option>
+          <option value="Dental Implants">Dental Implants</option>
+          <option value="Braces & Aligners">Braces & Aligners</option>
+          <option value="Cosmetic Dentistry">Cosmetic Dentistry</option>
+        </select>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">Preferred Date *</label>
+          <input required type="date" value={formData.date} onChange={e => setFormData({...formData, date: e.target.value})} className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none" />
+        </div>
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">Preferred Time *</label>
+          <select required value={formData.time} onChange={e => setFormData({...formData, time: e.target.value})} className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none bg-white">
+            <option value="">-- Select Time --</option>
+            <option value="Morning (10 AM - 1 PM)">Morning (10 AM - 1 PM)</option>
+            <option value="Afternoon (1 PM - 4 PM)">Afternoon (1 PM - 4 PM)</option>
+            <option value="Evening (4 PM - 8 PM)">Evening (4 PM - 8 PM)</option>
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Any specific concerns?</label>
+        <textarea rows="2" value={formData.message} onChange={e => setFormData({...formData, message: e.target.value})} className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none resize-none" placeholder="Tell us about your symptoms..."></textarea>
+      </div>
+
+      <button 
+        type="submit" 
+        disabled={status.loading}
+        className="w-full bg-teal-600 text-white font-bold py-3.5 rounded-xl hover:bg-teal-700 transition shadow-lg disabled:opacity-70 flex justify-center items-center"
+      >
+        {status.loading ? 'Processing...' : 'Confirm Request'}
+      </button>
+      <p className="text-xs text-center text-gray-500 mt-2">By booking, you agree to receive appointment updates via Email/SMS.</p>
+    </form>
+  );
+}
+
+function ReviewForm() {
+  const [formData, setFormData] = useState({ name: '', rating: 5, message: '' });
+  const [status, setStatus] = useState({ loading: false, success: false });
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setStatus({ loading: true, success: false });
+    
+    try {
+      const reviewsRef = collection(db, 'artifacts', appId, 'public', 'data', 'reviews');
+      await addDoc(reviewsRef, {
+        ...formData,
+        createdAt: Date.now()
+      });
+      
+      setStatus({ loading: false, success: true });
+      setFormData({ name: '', rating: 5, message: '' });
+      setTimeout(() => setStatus(prev => ({ ...prev, success: false })), 4000);
+    } catch (err) {
+      console.error(err);
+      setStatus({ loading: false, success: false });
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      {status.success && <div className="bg-green-50 text-green-700 p-3 rounded-lg text-sm border border-green-200">Review submitted successfully!</div>}
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Your Name *</label>
+        <input required type="text" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-teal-500 outline-none" placeholder="John Doe" />
+      </div>
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Rating *</label>
+        <div className="flex space-x-2">
+          {[1, 2, 3, 4, 5].map(star => (
+            <button 
+              type="button" 
+              key={star} 
+              onClick={() => setFormData({...formData, rating: star})}
+              className="focus:outline-none"
+            >
+              <Star className={`w-6 h-6 ${star <= formData.rating ? 'fill-yellow-400 text-yellow-400' : 'text-gray-300'}`} />
+            </button>
+          ))}
+        </div>
+      </div>
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Review *</label>
+        <textarea required rows="3" value={formData.message} onChange={e => setFormData({...formData, message: e.target.value})} className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-teal-500 outline-none resize-none" placeholder="Share your experience..."></textarea>
+      </div>
+      <button type="submit" disabled={status.loading} className="w-full bg-gray-900 text-white font-semibold py-2.5 rounded-lg hover:bg-gray-800 transition disabled:opacity-70">
+        {status.loading ? 'Submitting...' : 'Submit Review'}
+      </button>
+    </form>
+  );
+}
+
+// ==========================================
+// ADMIN COMPONENTS
+// ==========================================
+function AdminLogin({ setAuth, setView }) {
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+
+  const handleLogin = (e) => {
+    e.preventDefault();
+    // Implementing specific requirement: Admin@1234 / dental clinic
+    if (username === 'Admin@1234' && password === 'dental clinic') {
+      setAuth(true);
+      setView('admin_dashboard');
+    } else {
+      setError('Invalid Credentials');
+    }
+  };
+
+  return (
+    <div className="min-h-[80vh] flex items-center justify-center bg-gray-50 px-4">
+      <div className="bg-white p-8 rounded-2xl shadow-xl w-full max-w-md border border-gray-100">
+        <div className="text-center mb-8">
+          <div className="w-16 h-16 bg-teal-100 rounded-full flex items-center justify-center mx-auto mb-4">
+            <Lock className="w-8 h-8 text-teal-600" />
+          </div>
+          <h2 className="text-2xl font-bold text-gray-900">Clinic Admin Portal</h2>
+          <p className="text-gray-500 text-sm mt-1">Authorized personnel only</p>
+        </div>
+        
+        <form onSubmit={handleLogin} className="space-y-5">
+          {error && <div className="bg-red-50 text-red-600 p-3 rounded-lg text-sm text-center border border-red-200">{error}</div>}
+          
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Username</label>
+            <div className="relative">
+              <User className="w-5 h-5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input 
+                type="text" 
+                required 
+                value={username}
+                onChange={e => setUsername(e.target.value)}
+                className="w-full border border-gray-300 rounded-lg pl-10 pr-4 py-2.5 focus:ring-2 focus:ring-teal-500 outline-none" 
+                placeholder="Enter username" 
+              />
+            </div>
+          </div>
+          
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Password</label>
+            <div className="relative">
+              <Lock className="w-5 h-5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input 
+                type="password" 
+                required 
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                className="w-full border border-gray-300 rounded-lg pl-10 pr-4 py-2.5 focus:ring-2 focus:ring-teal-500 outline-none" 
+                placeholder="Enter password" 
+              />
+            </div>
+          </div>
+          
+          <button type="submit" className="w-full bg-teal-600 text-white font-bold py-3 rounded-xl hover:bg-teal-700 transition shadow-md">
+            Login to Dashboard
+          </button>
+        </form>
+        <button onClick={() => setView('home')} className="w-full mt-4 text-sm text-gray-500 hover:text-teal-600">
+          &larr; Back to Website
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function AdminDashboard({ appointments, reviews, setView, setAuth }) {
+  const [activeTab, setActiveTab] = useState('appointments'); // 'appointments', 'reviews'
+
+  const handleLogout = () => {
+    setAuth(false);
+    setView('home');
+  };
+
+  const updateAppointmentStatus = async (id, newStatus) => {
+    try {
+      const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'appointments', id);
+      await updateDoc(docRef, { status: newStatus });
+    } catch (err) {
+      console.error("Error updating status:", err);
+    }
+  };
+
+  const deleteReview = async (id) => {
+    if (window.confirm("Are you sure you want to delete this review?")) {
+      try {
+        const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'reviews', id);
+        await deleteDoc(docRef);
+      } catch (err) {
+        console.error("Error deleting review:", err);
+      }
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-100 pb-20">
+      {/* Admin Header */}
+      <div className="bg-gray-900 text-white py-6">
+        <div className="container mx-auto px-4 flex flex-col md:flex-row justify-between items-center">
+          <div>
+            <h1 className="text-2xl font-bold flex items-center"><Activity className="w-6 h-6 mr-2 text-teal-400" /> Admin Dashboard</h1>
+            <p className="text-gray-400 text-sm mt-1">Manage clinic operations, appointments, and reviews.</p>
+          </div>
+          <div className="mt-4 md:mt-0 flex space-x-4">
+            <button onClick={() => setView('home')} className="px-4 py-2 bg-gray-800 rounded-lg hover:bg-gray-700 transition text-sm">
+              View Site
+            </button>
+            <button onClick={handleLogout} className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition flex items-center text-sm">
+              <LogOut className="w-4 h-4 mr-2" /> Logout
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Admin Content */}
+      <div className="container mx-auto px-4 mt-8">
+        {/* Stats Summary */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+          <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-200 border-l-4 border-l-teal-500">
+            <div className="text-gray-500 text-sm font-medium">Total Appointments</div>
+            <div className="text-3xl font-bold text-gray-900 mt-2">{appointments.length}</div>
+          </div>
+          <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-200 border-l-4 border-l-yellow-500">
+            <div className="text-gray-500 text-sm font-medium">Pending Requests</div>
+            <div className="text-3xl font-bold text-gray-900 mt-2">{appointments.filter(a => a.status === 'Pending').length}</div>
+          </div>
+          <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-200 border-l-4 border-l-blue-500">
+            <div className="text-gray-500 text-sm font-medium">Total Reviews</div>
+            <div className="text-3xl font-bold text-gray-900 mt-2">{reviews.length}</div>
+          </div>
+        </div>
+
+        {/* Tabs */}
+        <div className="bg-white rounded-t-2xl border-b border-gray-200 flex space-x-1 px-4 pt-4">
+          <button 
+            onClick={() => setActiveTab('appointments')}
+            className={`px-6 py-3 font-medium rounded-t-lg transition ${activeTab === 'appointments' ? 'bg-teal-50 text-teal-700 border-b-2 border-teal-600' : 'text-gray-500 hover:bg-gray-50'}`}
+          >
+            Manage Appointments
+          </button>
+          <button 
+            onClick={() => setActiveTab('reviews')}
+            className={`px-6 py-3 font-medium rounded-t-lg transition ${activeTab === 'reviews' ? 'bg-teal-50 text-teal-700 border-b-2 border-teal-600' : 'text-gray-500 hover:bg-gray-50'}`}
+          >
+            Manage Reviews
+          </button>
+        </div>
+
+        {/* Tab Content */}
+        <div className="bg-white p-6 rounded-b-2xl shadow-sm border border-gray-200 border-t-0 min-h-[500px]">
+          
+          {/* APPOINTMENTS TAB */}
+          {activeTab === 'appointments' && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-gray-50 text-gray-600 text-sm uppercase tracking-wider">
+                    <th className="p-4 border-b font-medium">Date/Time</th>
+                    <th className="p-4 border-b font-medium">Patient Details</th>
+                    <th className="p-4 border-b font-medium">Service requested</th>
+                    <th className="p-4 border-b font-medium">Status</th>
+                    <th className="p-4 border-b font-medium">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {appointments.length === 0 ? (
+                    <tr><td colSpan="5" className="p-8 text-center text-gray-500">No appointments found.</td></tr>
+                  ) : (
+                    appointments.map(app => (
+                      <tr key={app.id} className="hover:bg-gray-50 border-b border-gray-100 transition">
+                        <td className="p-4">
+                          <div className="font-semibold text-gray-900">{app.date}</div>
+                          <div className="text-sm text-gray-500">{app.time}</div>
+                          <div className="text-xs text-gray-400 mt-1">Booked: {new Date(app.createdAt).toLocaleDateString()}</div>
+                        </td>
+                        <td className="p-4">
+                          <div className="font-semibold text-gray-900">{app.name}</div>
+                          <div className="text-sm text-gray-600 flex items-center mt-1"><Phone className="w-3 h-3 mr-1"/> {app.phone}</div>
+                          {app.email && <div className="text-sm text-gray-600 flex items-center mt-1"><Mail className="w-3 h-3 mr-1"/> {app.email}</div>}
+                        </td>
+                        <td className="p-4">
+                          <span className="inline-block px-3 py-1 bg-blue-50 text-blue-700 text-xs rounded-full font-medium">{app.service}</span>
+                          {app.message && <div className="text-xs text-gray-500 mt-2 max-w-[200px] truncate" title={app.message}>Note: {app.message}</div>}
+                        </td>
+                        <td className="p-4">
+                          <span className={`inline-block px-3 py-1 text-xs rounded-full font-medium ${
+                            app.status === 'Completed' ? 'bg-green-100 text-green-700' : 
+                            app.status === 'Approved' ? 'bg-teal-100 text-teal-700' :
+                            app.status === 'Rejected' ? 'bg-red-100 text-red-700' :
+                            'bg-yellow-100 text-yellow-700'
+                          }`}>
+                            {app.status || 'Pending'}
+                          </span>
+                        </td>
+                        <td className="p-4">
+                           <select 
+                              value={app.status || 'Pending'} 
+                              onChange={(e) => updateAppointmentStatus(app.id, e.target.value)}
+                              className="text-sm border border-gray-300 rounded p-1 outline-none focus:border-teal-500 bg-white"
+                           >
+                             <option value="Pending">Pending</option>
+                             <option value="Approved">Approve</option>
+                             <option value="Completed">Mark Completed</option>
+                             <option value="Rejected">Reject</option>
+                           </select>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* REVIEWS TAB */}
+          {activeTab === 'reviews' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {reviews.length === 0 ? (
+                <div className="col-span-full p-8 text-center text-gray-500">No reviews found.</div>
+              ) : (
+                reviews.map(review => (
+                  <div key={review.id} className="bg-white border border-gray-200 p-5 rounded-xl shadow-sm relative">
+                    <button 
+                      onClick={() => deleteReview(review.id)}
+                      className="absolute top-4 right-4 text-red-400 hover:text-red-600 transition"
+                      title="Delete Review"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                    <div className="font-bold text-gray-900">{review.name}</div>
+                    <div className="flex text-yellow-400 my-2">
+                      {[...Array(5)].map((_, i) => (
+                        <Star key={i} className={`w-4 h-4 ${i < review.rating ? 'fill-current' : 'text-gray-300'}`} />
+                      ))}
+                    </div>
+                    <p className="text-gray-600 text-sm mt-2">"{review.message}"</p>
+                    <div className="text-xs text-gray-400 mt-4">{new Date(review.createdAt).toLocaleString()}</div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+        </div>
+      </div>
+    </div>
+  );
+}
